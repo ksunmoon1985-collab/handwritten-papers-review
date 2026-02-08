@@ -1,0 +1,1388 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GradeAI - AI 주관식 채점 솔루션</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Caveat:wght@400;500;600;700&family=Nanum+Pen+Script&display=swap" rel="stylesheet" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0a0c10; overflow: hidden; }
+    #root { width: 100%; height: 100vh; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useCallback, useRef, useEffect } = React;
+
+
+const MOCK_RUBRICS = [
+  {
+    id: 1,
+    question: "DNA 복제 과정에서 Leading strand와 Lagging strand의 차이점을 설명하시오.",
+    modelAnswer: "Leading strand는 DNA 복제 시 3'→5' 방향의 template를 따라 5'→3' 방향으로 연속적으로(continuously) 합성됩니다. 반면 Lagging strand는 5'→3' 방향의 template를 따라 불연속적으로(discontinuously) 합성되며, Okazaki fragment 형태로 합성된 후 DNA ligase에 의해 연결됩니다.",
+    keywords: ["Leading strand", "Lagging strand", "5'→3'", "연속적", "불연속적", "Okazaki fragment", "DNA ligase", "template"],
+    maxScore: 10,
+    criteria: "Leading/Lagging strand 방향성 설명(3점), 연속/불연속 합성 설명(3점), Okazaki fragment 언급(2점), DNA ligase 역할(2점)"
+  },
+  {
+    id: 2,
+    question: "세포 호흡(Cellular Respiration)의 세 가지 주요 단계를 나열하고 각 단계의 특징을 서술하시오.",
+    modelAnswer: "세포 호흡은 해당과정(Glycolysis), TCA 회로(Krebs Cycle), 산화적 인산화(Oxidative Phosphorylation)의 세 단계로 구성됩니다. 해당과정은 세포질에서 포도당을 피루브산으로 분해하며, TCA 회로는 미토콘드리아 기질에서 Acetyl-CoA를 산화시킵니다. 산화적 인산화는 미토콘드리아 내막에서 전자전달계를 통해 대부분의 ATP를 생성합니다.",
+    keywords: ["Glycolysis", "해당과정", "TCA", "Krebs Cycle", "Oxidative Phosphorylation", "산화적 인산화", "미토콘드리아", "ATP", "피루브산", "Acetyl-CoA", "전자전달계"],
+    maxScore: 15,
+    criteria: "세 단계 정확한 나열(3점), 해당과정 특징(4점), TCA 회로 특징(4점), 산화적 인산화 특징(4점)"
+  },
+  {
+    id: 3,
+    question: "Explain the difference between mitosis and meiosis.",
+    modelAnswer: "Mitosis produces two genetically identical daughter cells with the same chromosome number (diploid), used for growth and repair. Meiosis produces four genetically unique haploid cells through two rounds of division, used for gamete production. Meiosis includes crossing over and independent assortment, increasing genetic diversity.",
+    keywords: ["mitosis", "meiosis", "diploid", "haploid", "daughter cells", "crossing over", "independent assortment", "genetic diversity", "gamete"],
+    maxScore: 10,
+    criteria: "Mitosis 특징(3점), Meiosis 특징(3점), 염색체 수 변화(2점), 유전적 다양성 설명(2점)"
+  }
+];
+
+const MOCK_STUDENTS = [
+  { id: 1, name: "김민수", studentId: "2024001" },
+  { id: 2, name: "이지은", studentId: "2024002" },
+  { id: 3, name: "박현우", studentId: "2024003" },
+  { id: 4, name: "정소연", studentId: "2024004" },
+  { id: 5, name: "최동혁", studentId: "2024005" },
+];
+
+const generateMockParsedAnswers = () => {
+  const answers = {};
+  const sampleAnswers = {
+    1: [
+      "Leading strand는 연속적으로 합성되며 5'에서 3' 방향으로 진행됩니다. Lagging strand는 불연속적으로 합성되고 Okazaki fragment가 형성된 후 ligase로 연결됩니다.",
+      "Leading strand는 continuous하게 복제되고, Lagging strand는 discontinuous하게 복제됩니다. Lagging strand에서는 Okazaki fragment가 만들어집니다.",
+      "DNA 복제 시 Leading strand는 3'→5' template를 따라 5'→3'로 연속 합성됩니다. Lagging strand는 반대 방향으로 Okazaki fragment 형태로 불연속 합성되며 DNA ligase가 이들을 연결합니다.",
+      "Leading strand와 Lagging strand는 DNA 복제에서 서로 다른 방향으로 합성됩니다. 하나는 연속적이고 다른 하나는 불연속적입니다.",
+      "Leading strand는 한 방향으로 계속 합성되고 Lagging strand는 조각조각 만들어진 후 효소에 의해 연결됩니다. Okazaki fragment라고 불리는 조각이 형성됩니다."
+    ],
+    2: [
+      "세포 호흡은 Glycolysis, TCA cycle, 산화적 인산화로 구성됩니다. Glycolysis는 세포질에서 glucose를 pyruvate로 분해하고, TCA는 mitochondria에서 진행되며, 산화적 인산화에서 대부분의 ATP가 생성됩니다.",
+      "해당과정에서 포도당이 분해되고, Krebs Cycle에서 Acetyl-CoA가 산화됩니다. 마지막으로 oxidative phosphorylation에서 전자전달계를 통해 ATP가 만들어집니다. 각각 세포질, 미토콘드리아 기질, 내막에서 진행됩니다.",
+      "세포호흡의 세 단계는 glycolysis, citric acid cycle, electron transport chain입니다. 해당과정은 glucose를 pyruvate로, TCA cycle은 CO2를 방출하며, ETC에서 ATP를 대량 생산합니다.",
+      "세포 호흡에는 해당과정과 TCA 회로가 있습니다. 해당과정에서 포도당이 분해되고 TCA에서 더 분해됩니다. ATP가 만들어집니다.",
+      "Glycolysis는 glucose를 pyruvate로 분해하는 과정입니다. TCA cycle은 미토콘드리아에서 일어납니다. Oxidative phosphorylation은 전자전달계와 chemiosmosis를 통해 가장 많은 ATP를 생성합니다. Acetyl-CoA가 TCA에 투입됩니다."
+    ],
+    3: [
+      "Mitosis produces 2 identical diploid cells for growth. Meiosis produces 4 unique haploid cells for gametes. Meiosis has crossing over and independent assortment for genetic diversity.",
+      "Mitosis는 2개의 동일한 세포를 만들고, Meiosis는 4개의 감수분열 세포를 만듭니다. Meiosis에서 crossing over가 일어납니다.",
+      "Mitosis gives two diploid daughter cells. Meiosis gives four haploid cells through two divisions. Crossing over and independent assortment in meiosis increase genetic diversity. Mitosis is for growth, meiosis for gamete production.",
+      "Mitosis and meiosis are both cell division. Mitosis makes two cells and meiosis makes four cells. They are different in the number of divisions.",
+      "Mitosis는 체세포분열로 diploid cell 2개를 생성합니다. Meiosis는 감수분열로 haploid gamete 4개를 생성하며, crossing over와 independent assortment를 통해 genetic diversity를 증가시킵니다."
+    ]
+  };
+
+  MOCK_STUDENTS.forEach((student, sIdx) => {
+    answers[student.id] = {};
+    MOCK_RUBRICS.forEach((rubric) => {
+      answers[student.id][rubric.id] = {
+        parsedText: sampleAnswers[rubric.id][sIdx],
+        ocrConfidence: (85 + Math.random() * 14).toFixed(1),
+        originalImageUrl: null
+      };
+    });
+  });
+  return answers;
+};
+
+const calculateSimilarity = (parsedText, rubric) => {
+  if (!parsedText || !rubric) return { score: 0, breakdown: [], totalPercent: 0 };
+
+  const text = parsedText.toLowerCase();
+  const modelLower = rubric.modelAnswer.toLowerCase();
+  const breakdown = [];
+  let matchedKeywords = 0;
+
+  rubric.keywords.forEach((kw) => {
+    const kwLower = kw.toLowerCase();
+    const found = text.includes(kwLower);
+    breakdown.push({ keyword: kw, found });
+    if (found) matchedKeywords++;
+  });
+
+  const keywordScore = rubric.keywords.length > 0 ? (matchedKeywords / rubric.keywords.length) : 0;
+
+  const textWords = new Set(text.split(/\s+/).filter(w => w.length > 1));
+  const modelWords = new Set(modelLower.split(/\s+/).filter(w => w.length > 1));
+  let overlap = 0;
+  textWords.forEach(w => { if (modelWords.has(w)) overlap++; });
+  const semanticScore = modelWords.size > 0 ? overlap / modelWords.size : 0;
+
+  const lengthRatio = Math.min(parsedText.length / rubric.modelAnswer.length, 1.2);
+  const lengthPenalty = lengthRatio < 0.3 ? 0.7 : 1.0;
+
+  const totalPercent = Math.min(
+    Math.round(((keywordScore * 0.6 + semanticScore * 0.3 + 0.1) * lengthPenalty) * 100),
+    100
+  );
+
+  return {
+    totalPercent,
+    keywordScore: Math.round(keywordScore * 100),
+    semanticScore: Math.round(semanticScore * 100),
+    breakdown,
+    matchedKeywords,
+    totalKeywords: rubric.keywords.length,
+    suggestedScore: Math.round((totalPercent / 100) * rubric.maxScore * 10) / 10
+  };
+};
+
+// Icons
+const UploadIcon = () => (
+  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+  </svg>
+);
+
+const CheckIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="20 6 9 17 4 12"/>
+  </svg>
+);
+
+const XIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+  </svg>
+);
+
+const ChevronIcon = ({ direction = "right" }) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+    style={{ transform: direction === "left" ? "rotate(180deg)" : direction === "down" ? "rotate(90deg)" : "none" }}>
+    <polyline points="9 18 15 12 9 6"/>
+  </svg>
+);
+
+// Score color utility
+const getScoreColor = (percent) => {
+  if (percent >= 80) return "#10b981";
+  if (percent >= 60) return "#f59e0b";
+  if (percent >= 40) return "#f97316";
+  return "#ef4444";
+};
+
+const getScoreBg = (percent) => {
+  if (percent >= 80) return "rgba(16,185,129,0.1)";
+  if (percent >= 60) return "rgba(245,158,11,0.1)";
+  if (percent >= 40) return "rgba(249,115,22,0.1)";
+  return "rgba(239,68,68,0.1)";
+};
+
+// ---- Main App ----
+function GradingSolution() {
+  const [currentView, setCurrentView] = useState("review"); // setup | grading | review
+  const [rubrics, setRubrics] = useState(MOCK_RUBRICS);
+  const [students, setStudents] = useState(MOCK_STUDENTS);
+  const [parsedAnswers, setParsedAnswers] = useState(generateMockParsedAnswers());
+  const [selectedStudent, setSelectedStudent] = useState(1);
+  const [selectedQuestion, setSelectedQuestion] = useState(1);
+  const [overrideScores, setOverrideScores] = useState({});
+  const [pdfUploaded, setPdfUploaded] = useState(true);
+  const [editingOcr, setEditingOcr] = useState(false);
+  const [editBuffer, setEditBuffer] = useState("");
+  const [editHistory, setEditHistory] = useState({}); // track original vs edited
+  const [editingRubricInReview, setEditingRubricInReview] = useState(false);
+  const [rubricEditBuffer, setRubricEditBuffer] = useState({ modelAnswer: "", criteria: "", keywords: "", maxScore: 10 });
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [processingProgress, setProcessingProgress] = useState(0);
+  const [editingRubric, setEditingRubric] = useState(null);
+  const [newRubric, setNewRubric] = useState({ question: "", modelAnswer: "", keywords: "", maxScore: 10, criteria: "" });
+
+  // Simulate PDF upload + OCR
+  const handlePdfUpload = useCallback(() => {
+    setIsProcessing(true);
+    setProcessingProgress(0);
+
+    const interval = setInterval(() => {
+      setProcessingProgress(prev => {
+        if (prev >= 100) {
+          clearInterval(interval);
+          setIsProcessing(false);
+          setPdfUploaded(true);
+          setStudents(MOCK_STUDENTS);
+          setParsedAnswers(generateMockParsedAnswers());
+          return 100;
+        }
+        return prev + 2;
+      });
+    }, 80);
+  }, []);
+
+  const handleAddRubric = () => {
+    if (!newRubric.question.trim()) return;
+    const rubric = {
+      id: rubrics.length + 1,
+      question: newRubric.question,
+      modelAnswer: newRubric.modelAnswer,
+      keywords: newRubric.keywords.split(",").map(k => k.trim()).filter(Boolean),
+      maxScore: parseInt(newRubric.maxScore) || 10,
+      criteria: newRubric.criteria
+    };
+    setRubrics([...rubrics, rubric]);
+    setNewRubric({ question: "", modelAnswer: "", keywords: "", maxScore: 10, criteria: "" });
+  };
+
+  const handleDeleteRubric = (id) => {
+    setRubrics(rubrics.filter(r => r.id !== id));
+  };
+
+  const openReview = (studentId, questionId) => {
+    setSelectedStudent(studentId);
+    setSelectedQuestion(questionId);
+    setEditingOcr(false);
+    setEditBuffer("");
+    setEditingRubricInReview(false);
+    setCurrentView("review");
+  };
+
+  const handleOverrideScore = (studentId, questionId, score) => {
+    setOverrideScores(prev => ({
+      ...prev,
+      [`${studentId}-${questionId}`]: parseFloat(score)
+    }));
+  };
+
+  const startEditOcr = (studentId, questionId) => {
+    const key = `${studentId}-${questionId}`;
+    const current = parsedAnswers[studentId]?.[questionId]?.parsedText || "";
+    // store original if not already tracked
+    if (!editHistory[key]) {
+      setEditHistory(prev => ({ ...prev, [key]: current }));
+    }
+    setEditBuffer(current);
+    setEditingOcr(true);
+  };
+
+  const saveEditOcr = (studentId, questionId) => {
+    setParsedAnswers(prev => ({
+      ...prev,
+      [studentId]: {
+        ...prev[studentId],
+        [questionId]: {
+          ...prev[studentId][questionId],
+          parsedText: editBuffer
+        }
+      }
+    }));
+    setEditingOcr(false);
+  };
+
+  const cancelEditOcr = () => {
+    setEditBuffer("");
+    setEditingOcr(false);
+  };
+
+  const revertOcr = (studentId, questionId) => {
+    const key = `${studentId}-${questionId}`;
+    const original = editHistory[key];
+    if (original) {
+      setParsedAnswers(prev => ({
+        ...prev,
+        [studentId]: {
+          ...prev[studentId],
+          [questionId]: {
+            ...prev[studentId][questionId],
+            parsedText: original
+          }
+        }
+      }));
+      const newHistory = { ...editHistory };
+      delete newHistory[key];
+      setEditHistory(newHistory);
+    }
+  };
+
+  const isOcrEdited = (studentId, questionId) => {
+    return !!editHistory[`${studentId}-${questionId}`];
+  };
+
+  // ---- Rubric Editing (applies globally) ----
+  const startEditRubric = (rubricId) => {
+    const r = rubrics.find(rb => rb.id === rubricId);
+    if (!r) return;
+    setRubricEditBuffer({
+      modelAnswer: r.modelAnswer,
+      criteria: r.criteria,
+      keywords: r.keywords.join(", "),
+      maxScore: r.maxScore
+    });
+    setEditingRubricInReview(true);
+  };
+
+  const saveEditRubric = (rubricId) => {
+    setRubrics(prev => prev.map(r => {
+      if (r.id !== rubricId) return r;
+      return {
+        ...r,
+        modelAnswer: rubricEditBuffer.modelAnswer,
+        criteria: rubricEditBuffer.criteria,
+        keywords: rubricEditBuffer.keywords.split(",").map(k => k.trim()).filter(Boolean),
+        maxScore: parseInt(rubricEditBuffer.maxScore) || r.maxScore
+      };
+    }));
+    setEditingRubricInReview(false);
+  };
+
+  const cancelEditRubric = () => {
+    setRubricEditBuffer({ modelAnswer: "", criteria: "", keywords: "", maxScore: 10 });
+    setEditingRubricInReview(false);
+  };
+
+  const getStudentTotalScore = (studentId) => {
+    let total = 0;
+    let maxTotal = 0;
+    rubrics.forEach(rubric => {
+      const overrideKey = `${studentId}-${rubric.id}`;
+      if (overrideScores[overrideKey] !== undefined) {
+        total += overrideScores[overrideKey];
+      } else if (parsedAnswers[studentId]?.[rubric.id]) {
+        const sim = calculateSimilarity(parsedAnswers[studentId][rubric.id].parsedText, rubric);
+        total += sim.suggestedScore;
+      }
+      maxTotal += rubric.maxScore;
+    });
+    return { total: Math.round(total * 10) / 10, maxTotal };
+  };
+
+  // ---- STYLES ----
+  const styles = {
+    app: {
+      fontFamily: "'IBM Plex Sans', 'Pretendard', -apple-system, sans-serif",
+      background: "#0a0c10",
+      color: "#e2e8f0",
+      minHeight: "100vh",
+      overflow: "hidden"
+    },
+    header: {
+      background: "linear-gradient(135deg, #0f1419 0%, #1a1f2e 100%)",
+      borderBottom: "1px solid rgba(99,179,237,0.15)",
+      padding: "16px 32px",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      position: "sticky",
+      top: 0,
+      zIndex: 100,
+      backdropFilter: "blur(12px)"
+    },
+    logo: {
+      fontSize: "20px",
+      fontWeight: 700,
+      letterSpacing: "-0.5px",
+      background: "linear-gradient(135deg, #63b3ed, #b794f4)",
+      WebkitBackgroundClip: "text",
+      WebkitTextFillColor: "transparent",
+    },
+    nav: {
+      display: "flex",
+      gap: "4px",
+      background: "rgba(255,255,255,0.04)",
+      borderRadius: "12px",
+      padding: "4px"
+    },
+    navBtn: (active) => ({
+      padding: "8px 20px",
+      borderRadius: "10px",
+      border: "none",
+      cursor: "pointer",
+      fontSize: "13px",
+      fontWeight: 600,
+      transition: "all 0.2s",
+      background: active ? "rgba(99,179,237,0.2)" : "transparent",
+      color: active ? "#63b3ed" : "#94a3b8",
+    }),
+    container: {
+      maxWidth: "1400px",
+      margin: "0 auto",
+      padding: "24px 32px",
+      height: "calc(100vh - 65px)",
+      overflowY: "auto"
+    },
+    card: {
+      background: "rgba(255,255,255,0.03)",
+      border: "1px solid rgba(255,255,255,0.06)",
+      borderRadius: "16px",
+      padding: "24px",
+      marginBottom: "20px",
+      transition: "border-color 0.2s",
+    },
+    input: {
+      width: "100%",
+      padding: "10px 14px",
+      borderRadius: "10px",
+      border: "1px solid rgba(255,255,255,0.1)",
+      background: "rgba(255,255,255,0.04)",
+      color: "#e2e8f0",
+      fontSize: "14px",
+      outline: "none",
+      transition: "border-color 0.2s",
+      boxSizing: "border-box",
+    },
+    textarea: {
+      width: "100%",
+      padding: "10px 14px",
+      borderRadius: "10px",
+      border: "1px solid rgba(255,255,255,0.1)",
+      background: "rgba(255,255,255,0.04)",
+      color: "#e2e8f0",
+      fontSize: "14px",
+      outline: "none",
+      resize: "vertical",
+      minHeight: "80px",
+      fontFamily: "inherit",
+      boxSizing: "border-box",
+    },
+    primaryBtn: {
+      padding: "10px 24px",
+      borderRadius: "10px",
+      border: "none",
+      background: "linear-gradient(135deg, #3b82f6, #8b5cf6)",
+      color: "#fff",
+      fontSize: "14px",
+      fontWeight: 600,
+      cursor: "pointer",
+      transition: "all 0.2s",
+    },
+    secondaryBtn: {
+      padding: "8px 16px",
+      borderRadius: "8px",
+      border: "1px solid rgba(255,255,255,0.1)",
+      background: "transparent",
+      color: "#94a3b8",
+      fontSize: "13px",
+      cursor: "pointer",
+      transition: "all 0.2s",
+    },
+    dangerBtn: {
+      padding: "6px 12px",
+      borderRadius: "8px",
+      border: "1px solid rgba(239,68,68,0.3)",
+      background: "rgba(239,68,68,0.1)",
+      color: "#f87171",
+      fontSize: "12px",
+      cursor: "pointer",
+    },
+    label: {
+      display: "block",
+      fontSize: "12px",
+      fontWeight: 600,
+      color: "#94a3b8",
+      marginBottom: "6px",
+      textTransform: "uppercase",
+      letterSpacing: "0.5px"
+    },
+    badge: (color) => ({
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "4px",
+      padding: "3px 10px",
+      borderRadius: "20px",
+      fontSize: "12px",
+      fontWeight: 600,
+      background: `${color}18`,
+      color: color,
+      border: `1px solid ${color}30`,
+    }),
+    progressBar: {
+      width: "100%",
+      height: "6px",
+      borderRadius: "3px",
+      background: "rgba(255,255,255,0.06)",
+      overflow: "hidden",
+    },
+    progressFill: (percent) => ({
+      width: `${percent}%`,
+      height: "100%",
+      borderRadius: "3px",
+      background: "linear-gradient(90deg, #3b82f6, #8b5cf6)",
+      transition: "width 0.3s ease",
+    }),
+    scoreCircle: (percent) => ({
+      width: "64px",
+      height: "64px",
+      borderRadius: "50%",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontSize: "18px",
+      fontWeight: 700,
+      background: getScoreBg(percent),
+      color: getScoreColor(percent),
+      border: `2px solid ${getScoreColor(percent)}40`,
+      flexShrink: 0,
+    }),
+    table: {
+      width: "100%",
+      borderCollapse: "separate",
+      borderSpacing: "0 4px",
+    },
+    th: {
+      textAlign: "left",
+      padding: "12px 16px",
+      fontSize: "11px",
+      fontWeight: 700,
+      textTransform: "uppercase",
+      letterSpacing: "0.8px",
+      color: "#64748b",
+    },
+    td: {
+      padding: "12px 16px",
+      fontSize: "14px",
+      background: "rgba(255,255,255,0.02)",
+    }
+  };
+
+  // ---- SETUP VIEW ----
+  const SetupView = () => (
+    <div style={styles.container}>
+      <div style={{ marginBottom: "32px" }}>
+        <h2 style={{ fontSize: "24px", fontWeight: 700, marginBottom: "4px" }}>채점 기준 설정</h2>
+        <p style={{ color: "#64748b", fontSize: "14px" }}>문제별 모범답안과 채점 기준을 등록하세요</p>
+      </div>
+
+      {/* Existing Rubrics */}
+      {rubrics.map((rubric, idx) => (
+        <div key={rubric.id} style={{ ...styles.card, borderLeft: "3px solid #3b82f6" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "12px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+              <span style={{
+                width: "32px", height: "32px", borderRadius: "8px",
+                background: "linear-gradient(135deg, #3b82f6, #8b5cf6)",
+                display: "flex", alignItems: "center", justifyContent: "center",
+                fontSize: "14px", fontWeight: 700, flexShrink: 0
+              }}>Q{idx + 1}</span>
+              <div>
+                <div style={{ fontSize: "15px", fontWeight: 600, marginBottom: "2px" }}>{rubric.question}</div>
+                <span style={styles.badge("#3b82f6")}>배점: {rubric.maxScore}점</span>
+              </div>
+            </div>
+            <button style={styles.dangerBtn} onClick={() => handleDeleteRubric(rubric.id)}>삭제</button>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginTop: "12px" }}>
+            <div>
+              <div style={styles.label}>모범답안</div>
+              <div style={{ fontSize: "13px", color: "#cbd5e1", lineHeight: 1.6, background: "rgba(255,255,255,0.02)", padding: "10px 12px", borderRadius: "8px" }}>
+                {rubric.modelAnswer}
+              </div>
+            </div>
+            <div>
+              <div style={styles.label}>채점 기준</div>
+              <div style={{ fontSize: "13px", color: "#cbd5e1", lineHeight: 1.6, background: "rgba(255,255,255,0.02)", padding: "10px 12px", borderRadius: "8px" }}>
+                {rubric.criteria}
+              </div>
+              <div style={{ marginTop: "8px", display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                {rubric.keywords.map((kw, i) => (
+                  <span key={i} style={{
+                    padding: "2px 8px", borderRadius: "6px", fontSize: "11px",
+                    background: "rgba(139,92,246,0.15)", color: "#b794f4", border: "1px solid rgba(139,92,246,0.2)"
+                  }}>{kw}</span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      ))}
+
+      {/* Add New Rubric */}
+      <div style={{ ...styles.card, borderStyle: "dashed", borderColor: "rgba(255,255,255,0.12)" }}>
+        <h3 style={{ fontSize: "16px", fontWeight: 600, marginBottom: "16px" }}>+ 새 문제 추가</h3>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "12px", marginBottom: "12px" }}>
+          <div>
+            <div style={styles.label}>문제</div>
+            <input style={styles.input} placeholder="문제를 입력하세요..." value={newRubric.question}
+              onChange={e => setNewRubric({...newRubric, question: e.target.value})} />
+          </div>
+          <div style={{ width: "100px" }}>
+            <div style={styles.label}>배점</div>
+            <input style={styles.input} type="number" value={newRubric.maxScore}
+              onChange={e => setNewRubric({...newRubric, maxScore: e.target.value})} />
+          </div>
+        </div>
+        <div style={{ marginBottom: "12px" }}>
+          <div style={styles.label}>모범답안</div>
+          <textarea style={styles.textarea} placeholder="모범답안을 입력하세요..." value={newRubric.modelAnswer}
+            onChange={e => setNewRubric({...newRubric, modelAnswer: e.target.value})} />
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "16px" }}>
+          <div>
+            <div style={styles.label}>핵심 키워드 (쉼표로 구분)</div>
+            <input style={styles.input} placeholder="예: DNA, 복제, ligase" value={newRubric.keywords}
+              onChange={e => setNewRubric({...newRubric, keywords: e.target.value})} />
+          </div>
+          <div>
+            <div style={styles.label}>채점 기준 상세</div>
+            <input style={styles.input} placeholder="예: 키워드 포함(3점), 설명 정확도(4점)..." value={newRubric.criteria}
+              onChange={e => setNewRubric({...newRubric, criteria: e.target.value})} />
+          </div>
+        </div>
+        <button style={styles.primaryBtn} onClick={handleAddRubric}>문제 추가</button>
+      </div>
+
+      {/* PDF Upload */}
+      <div style={{ ...styles.card, textAlign: "center", padding: "40px" }}>
+        <div style={{ color: "#64748b", marginBottom: "16px" }}><UploadIcon /></div>
+        <h3 style={{ fontSize: "18px", fontWeight: 600, marginBottom: "8px" }}>학생 답안 PDF 업로드</h3>
+        <p style={{ color: "#64748b", fontSize: "14px", marginBottom: "20px" }}>
+          스캔된 PDF 파일을 업로드하세요 (50명 학생 답안 일괄 처리)
+        </p>
+        {isProcessing ? (
+          <div style={{ maxWidth: "400px", margin: "0 auto" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", marginBottom: "8px" }}>
+              <span style={{ color: "#94a3b8" }}>OCR 처리 중...</span>
+              <span style={{ color: "#63b3ed", fontWeight: 600 }}>{processingProgress}%</span>
+            </div>
+            <div style={styles.progressBar}>
+              <div style={styles.progressFill(processingProgress)} />
+            </div>
+            <p style={{ fontSize: "12px", color: "#64748b", marginTop: "12px" }}>
+              {processingProgress < 30 ? "PDF 페이지 분리 중..." :
+               processingProgress < 60 ? "OCR 텍스트 추출 중 (한/영 혼합 인식)..." :
+               processingProgress < 85 ? "답안별 문항 매칭 중..." :
+               "유사도 분석 완료 중..."}
+            </p>
+          </div>
+        ) : pdfUploaded ? (
+          <div>
+            <span style={styles.badge("#10b981")}>✓ {students.length}명 답안 처리 완료</span>
+            <div style={{ marginTop: "16px" }}>
+              <button style={styles.primaryBtn} onClick={() => setCurrentView("grading")}>
+                채점 대시보드로 이동 →
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button style={styles.primaryBtn} onClick={handlePdfUpload}>
+            PDF 업로드 시뮬레이션 (데모)
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  // ---- GRADING VIEW ----
+  const GradingView = () => (
+    <div style={styles.container}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
+        <div>
+          <h2 style={{ fontSize: "24px", fontWeight: 700, marginBottom: "4px" }}>채점 대시보드</h2>
+          <p style={{ color: "#64748b", fontSize: "14px" }}>{students.length}명 학생 · {rubrics.length}개 문항</p>
+        </div>
+        <div style={{ display: "flex", gap: "8px" }}>
+          <span style={styles.badge("#10b981")}>평균: {
+            students.length > 0 
+              ? (students.reduce((acc, s) => acc + getStudentTotalScore(s.id).total, 0) / students.length).toFixed(1) 
+              : 0
+          }점</span>
+        </div>
+      </div>
+
+      {/* Summary Stats */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "16px", marginBottom: "24px" }}>
+        {[
+          { label: "전체 학생", value: students.length, color: "#3b82f6" },
+          { label: "총 문항 수", value: rubrics.length, color: "#8b5cf6" },
+          { label: "총 배점", value: rubrics.reduce((a, r) => a + r.maxScore, 0), color: "#f59e0b" },
+          { label: "채점 완료", value: `${Object.keys(overrideScores).length}건 수정`, color: "#10b981" },
+        ].map((stat, i) => (
+          <div key={i} style={{ ...styles.card, padding: "16px 20px", borderTop: `2px solid ${stat.color}` }}>
+            <div style={{ fontSize: "12px", color: "#64748b", marginBottom: "4px" }}>{stat.label}</div>
+            <div style={{ fontSize: "24px", fontWeight: 700, color: stat.color }}>{stat.value}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Student Grading Table */}
+      <div style={{ ...styles.card, padding: "0", overflow: "hidden" }}>
+        <div style={{ overflowX: "auto" }}>
+          <table style={styles.table}>
+            <thead>
+              <tr>
+                <th style={styles.th}>학생</th>
+                <th style={styles.th}>학번</th>
+                {rubrics.map((r, i) => (
+                  <th key={r.id} style={{ ...styles.th, textAlign: "center" }}>Q{i + 1} ({r.maxScore})</th>
+                ))}
+                <th style={{ ...styles.th, textAlign: "center" }}>총점</th>
+                <th style={{ ...styles.th, textAlign: "center" }}>비율</th>
+              </tr>
+            </thead>
+            <tbody>
+              {students.map((student) => {
+                const { total, maxTotal } = getStudentTotalScore(student.id);
+                const percent = maxTotal > 0 ? Math.round((total / maxTotal) * 100) : 0;
+                return (
+                  <tr key={student.id}>
+                    <td style={{ ...styles.td, fontWeight: 600, borderRadius: "8px 0 0 8px" }}>{student.name}</td>
+                    <td style={{ ...styles.td, color: "#64748b", fontSize: "13px" }}>{student.studentId}</td>
+                    {rubrics.map((rubric) => {
+                      const answer = parsedAnswers[student.id]?.[rubric.id];
+                      const sim = answer ? calculateSimilarity(answer.parsedText, rubric) : null;
+                      const overrideKey = `${student.id}-${rubric.id}`;
+                      const hasOverride = overrideScores[overrideKey] !== undefined;
+                      const displayScore = hasOverride ? overrideScores[overrideKey] : sim?.suggestedScore || 0;
+
+                      return (
+                        <td key={rubric.id} style={{ ...styles.td, textAlign: "center" }}>
+                          <button
+                            onClick={() => openReview(student.id, rubric.id)}
+                            style={{
+                              background: getScoreBg(sim?.totalPercent || 0),
+                              border: hasOverride ? `2px solid #3b82f6` : `1px solid ${getScoreColor(sim?.totalPercent || 0)}30`,
+                              borderRadius: "8px",
+                              padding: "6px 12px",
+                              cursor: "pointer",
+                              color: getScoreColor(sim?.totalPercent || 0),
+                              fontWeight: 700,
+                              fontSize: "14px",
+                              minWidth: "60px",
+                              transition: "all 0.2s"
+                            }}
+                          >
+                            {displayScore}/{rubric.maxScore}
+                            <div style={{ fontSize: "10px", opacity: 0.7, marginTop: "2px" }}>{sim?.totalPercent || 0}%</div>
+                          </button>
+                        </td>
+                      );
+                    })}
+                    <td style={{ ...styles.td, textAlign: "center", fontWeight: 700, fontSize: "16px" }}>
+                      {total}/{maxTotal}
+                    </td>
+                    <td style={{ ...styles.td, textAlign: "center", borderRadius: "0 8px 8px 0" }}>
+                      <span style={styles.badge(getScoreColor(percent))}>
+                        {percent}%
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+
+  // ---- REVIEW VIEW ----
+  const ReviewView = () => {
+    const student = students.find(s => s.id === selectedStudent);
+    const rubric = rubrics.find(r => r.id === selectedQuestion);
+    const answer = parsedAnswers[selectedStudent]?.[selectedQuestion];
+    const sim = answer && rubric ? calculateSimilarity(answer.parsedText, rubric) : null;
+    const overrideKey = `${selectedStudent}-${selectedQuestion}`;
+    const currentOverride = overrideScores[overrideKey];
+
+    if (!student || !rubric || !answer) {
+      return (
+        <div style={{ ...styles.container, textAlign: "center", paddingTop: "100px" }}>
+          <p>데이터를 불러올 수 없습니다.</p>
+          <button style={styles.primaryBtn} onClick={() => setCurrentView("grading")}>돌아가기</button>
+        </div>
+      );
+    }
+
+    const questionIdx = rubrics.findIndex(r => r.id === selectedQuestion);
+
+    return (
+      <div style={styles.container}>
+        {/* Header */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+            <button style={styles.secondaryBtn} onClick={() => setCurrentView("grading")}>
+              <span style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                <ChevronIcon direction="left" /> 대시보드
+              </span>
+            </button>
+            <div>
+              <h2 style={{ fontSize: "20px", fontWeight: 700, margin: 0 }}>답안 검토</h2>
+              <p style={{ color: "#64748b", fontSize: "13px", margin: 0 }}>
+                {student.name} ({student.studentId}) · 문제 {questionIdx + 1}
+              </p>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: "8px" }}>
+            {/* Navigate between students */}
+            <button style={styles.secondaryBtn} onClick={() => {
+              const idx = students.findIndex(s => s.id === selectedStudent);
+              if (idx > 0) { setSelectedStudent(students[idx - 1].id); setEditingOcr(false); setEditingRubricInReview(false); }
+            }}>← 이전 학생</button>
+            <button style={styles.secondaryBtn} onClick={() => {
+              const idx = students.findIndex(s => s.id === selectedStudent);
+              if (idx < students.length - 1) { setSelectedStudent(students[idx + 1].id); setEditingOcr(false); setEditingRubricInReview(false); }
+            }}>다음 학생 →</button>
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "20px" }}>
+          {/* LEFT: Student Answer */}
+          <div>
+            {/* Original Scan Placeholder */}
+            <div style={{ ...styles.card, background: "rgba(255,255,255,0.02)", marginBottom: "16px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                <div style={styles.label}>📄 원본 스캔 이미지</div>
+                <span style={{ fontSize: "11px", color: "#64748b" }}>확대/축소 가능</span>
+              </div>
+              <div style={{
+                height: "220px", borderRadius: "10px",
+                background: "linear-gradient(145deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                display: "flex", alignItems: "center", justifyContent: "center",
+                color: "#475569", fontSize: "14px", flexDirection: "column", gap: "8px",
+                position: "relative", overflow: "hidden"
+              }}>
+                {/* Fake handwriting simulation */}
+                <div style={{
+                  position: "absolute", inset: "16px", borderRadius: "6px",
+                  background: "rgba(255,255,255,0.97)", padding: "20px",
+                  display: "flex", flexDirection: "column", gap: "12px"
+                }}>
+                  {answer.parsedText.split(/[.!?。]\s*/).filter(Boolean).map((sentence, i) => (
+                    <div key={i} style={{
+                      fontFamily: "'Caveat', 'Nanum Pen Script', cursive, sans-serif",
+                      fontSize: "17px", color: "#1a1a2e", lineHeight: 1.5,
+                      transform: `rotate(${(Math.random() - 0.5) * 1.2}deg)`,
+                      borderBottom: "1px solid rgba(0,0,0,0.06)",
+                      paddingBottom: "6px",
+                      opacity: 0.85 + Math.random() * 0.15
+                    }}>
+                      {sentence.trim()}{sentence.trim().match(/[.!?。]$/) ? '' : '.'}
+                    </div>
+                  ))}
+                </div>
+                <div style={{
+                  position: "absolute", bottom: "8px", right: "12px",
+                  fontSize: "10px", color: "#94a3b8", background: "rgba(255,255,255,0.9)",
+                  padding: "2px 8px", borderRadius: "4px"
+                }}>
+                  {student.name} · Q{questionIdx + 1} · 스캔 원본
+                </div>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", marginTop: "8px", fontSize: "12px", color: "#64748b" }}>
+                <span>OCR 신뢰도: <span style={{ color: "#63b3ed", fontWeight: 600 }}>{answer.ocrConfidence}%</span></span>
+                <span>페이지: {Math.ceil(MOCK_STUDENTS.indexOf(student) / 2) + 1}</span>
+              </div>
+            </div>
+
+            {/* Parsed Text - Editable */}
+            <div style={{
+              ...styles.card,
+              borderColor: editingOcr ? "rgba(99,179,237,0.4)" : isOcrEdited(selectedStudent, selectedQuestion) ? "rgba(245,158,11,0.3)" : "rgba(255,255,255,0.06)",
+              transition: "border-color 0.3s"
+            }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <div style={styles.label}>🔍 OCR 파싱 결과</div>
+                  {isOcrEdited(selectedStudent, selectedQuestion) && !editingOcr && (
+                    <span style={{
+                      fontSize: "10px", fontWeight: 700, padding: "2px 8px",
+                      borderRadius: "6px", background: "rgba(245,158,11,0.15)",
+                      color: "#f59e0b", border: "1px solid rgba(245,158,11,0.25)"
+                    }}>수정됨</span>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: "6px" }}>
+                  {editingOcr ? (
+                    <>
+                      <button
+                        style={{
+                          padding: "5px 14px", borderRadius: "8px", border: "none",
+                          background: "linear-gradient(135deg, #10b981, #059669)",
+                          color: "#fff", fontSize: "12px", fontWeight: 600, cursor: "pointer",
+                          display: "flex", alignItems: "center", gap: "4px"
+                        }}
+                        onClick={() => saveEditOcr(selectedStudent, selectedQuestion)}
+                      >
+                        <CheckIcon /> 저장
+                      </button>
+                      <button
+                        style={{
+                          padding: "5px 14px", borderRadius: "8px",
+                          border: "1px solid rgba(255,255,255,0.1)", background: "transparent",
+                          color: "#94a3b8", fontSize: "12px", cursor: "pointer"
+                        }}
+                        onClick={cancelEditOcr}
+                      >
+                        취소
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        style={{
+                          padding: "5px 14px", borderRadius: "8px",
+                          border: "1px solid rgba(99,179,237,0.3)",
+                          background: "rgba(99,179,237,0.08)",
+                          color: "#63b3ed", fontSize: "12px", fontWeight: 600, cursor: "pointer",
+                          display: "flex", alignItems: "center", gap: "4px"
+                        }}
+                        onClick={() => startEditOcr(selectedStudent, selectedQuestion)}
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                        </svg>
+                        직접 수정
+                      </button>
+                      {isOcrEdited(selectedStudent, selectedQuestion) && (
+                        <button
+                          style={{
+                            padding: "5px 14px", borderRadius: "8px",
+                            border: "1px solid rgba(239,68,68,0.25)",
+                            background: "rgba(239,68,68,0.08)",
+                            color: "#f87171", fontSize: "12px", cursor: "pointer",
+                            display: "flex", alignItems: "center", gap: "4px"
+                          }}
+                          onClick={() => revertOcr(selectedStudent, selectedQuestion)}
+                        >
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+                          </svg>
+                          원본 복원
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {editingOcr ? (
+                /* ---- EDIT MODE ---- */
+                <div>
+                  <textarea
+                    value={editBuffer}
+                    onChange={e => setEditBuffer(e.target.value)}
+                    style={{
+                      width: "100%", minHeight: "160px", padding: "16px",
+                      borderRadius: "10px",
+                      border: "2px solid rgba(99,179,237,0.3)",
+                      background: "rgba(99,179,237,0.04)",
+                      color: "#e2e8f0", fontSize: "14px", lineHeight: 1.8,
+                      fontFamily: "inherit", resize: "vertical", outline: "none",
+                      boxSizing: "border-box",
+                      transition: "border-color 0.2s"
+                    }}
+                    onFocus={e => e.target.style.borderColor = "rgba(99,179,237,0.6)"}
+                    onBlur={e => e.target.style.borderColor = "rgba(99,179,237,0.3)"}
+                    placeholder="OCR 결과를 수정하세요..."
+                    autoFocus
+                  />
+                  {/* Live keyword preview while editing */}
+                  <div style={{ marginTop: "10px" }}>
+                    <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px", fontWeight: 600 }}>
+                      실시간 키워드 감지 미리보기
+                    </div>
+                    <div style={{
+                      padding: "10px 14px", borderRadius: "8px",
+                      background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)",
+                      fontSize: "13px", lineHeight: 1.7, color: "#94a3b8"
+                    }}>
+                      {editBuffer.split(/(\s+)/).map((word, i) => {
+                        const isKeyword = rubric.keywords.some(kw =>
+                          word.toLowerCase().includes(kw.toLowerCase())
+                        );
+                        return isKeyword ? (
+                          <span key={i} style={{
+                            background: "rgba(16,185,129,0.2)", color: "#6ee7b7",
+                            padding: "1px 4px", borderRadius: "4px", fontWeight: 600
+                          }}>{word}</span>
+                        ) : <span key={i}>{word}</span>;
+                      })}
+                    </div>
+                  </div>
+                  <div style={{
+                    marginTop: "8px", padding: "8px 12px", borderRadius: "8px",
+                    background: "rgba(245,158,11,0.06)", border: "1px solid rgba(245,158,11,0.12)",
+                    fontSize: "11px", color: "#fbbf24", display: "flex", alignItems: "center", gap: "6px"
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+                    </svg>
+                    수정 시 유사도가 자동 재계산됩니다. 저장 후 원본 복원도 가능합니다.
+                  </div>
+                </div>
+              ) : (
+                /* ---- VIEW MODE with keyword highlighting ---- */
+                <div>
+                  <div style={{
+                    padding: "16px", borderRadius: "10px",
+                    background: "rgba(99,179,237,0.05)", border: "1px solid rgba(99,179,237,0.15)",
+                    fontSize: "14px", lineHeight: 1.8, color: "#e2e8f0"
+                  }}>
+                    {answer.parsedText.split(/(\s+)/).map((word, i) => {
+                      const isKeyword = rubric.keywords.some(kw =>
+                        word.toLowerCase().includes(kw.toLowerCase())
+                      );
+                      return isKeyword ? (
+                        <span key={i} style={{
+                          background: "rgba(16,185,129,0.2)", color: "#6ee7b7",
+                          padding: "1px 4px", borderRadius: "4px", fontWeight: 600
+                        }}>{word}</span>
+                      ) : <span key={i}>{word}</span>;
+                    })}
+                  </div>
+
+                  {/* Show diff if edited */}
+                  {isOcrEdited(selectedStudent, selectedQuestion) && (
+                    <div style={{ marginTop: "12px" }}>
+                      <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px", fontWeight: 600, display: "flex", alignItems: "center", gap: "6px" }}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                        </svg>
+                        OCR 원본 (수정 전)
+                      </div>
+                      <div style={{
+                        padding: "10px 14px", borderRadius: "8px",
+                        background: "rgba(239,68,68,0.04)", border: "1px solid rgba(239,68,68,0.1)",
+                        fontSize: "12px", lineHeight: 1.6, color: "#94a3b8",
+                        textDecoration: "line-through", opacity: 0.7
+                      }}>
+                        {editHistory[`${selectedStudent}-${selectedQuestion}`]}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* RIGHT: Rubric + Scoring */}
+          <div>
+            {/* Model Answer - Editable */}
+            <div style={{
+              ...styles.card,
+              borderColor: editingRubricInReview ? "rgba(139,92,246,0.4)" : "rgba(255,255,255,0.06)",
+              transition: "border-color 0.3s"
+            }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <div style={styles.label}>✅ 모범답안 & 채점기준</div>
+                </div>
+                <div style={{ display: "flex", gap: "6px" }}>
+                  {editingRubricInReview ? (
+                    <>
+                      <button
+                        style={{
+                          padding: "5px 14px", borderRadius: "8px", border: "none",
+                          background: "linear-gradient(135deg, #8b5cf6, #7c3aed)",
+                          color: "#fff", fontSize: "12px", fontWeight: 600, cursor: "pointer",
+                          display: "flex", alignItems: "center", gap: "4px"
+                        }}
+                        onClick={() => saveEditRubric(selectedQuestion)}
+                      >
+                        <CheckIcon /> 저장 (전체 적용)
+                      </button>
+                      <button
+                        style={{
+                          padding: "5px 14px", borderRadius: "8px",
+                          border: "1px solid rgba(255,255,255,0.1)", background: "transparent",
+                          color: "#94a3b8", fontSize: "12px", cursor: "pointer"
+                        }}
+                        onClick={cancelEditRubric}
+                      >
+                        취소
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      style={{
+                        padding: "5px 14px", borderRadius: "8px",
+                        border: "1px solid rgba(139,92,246,0.3)",
+                        background: "rgba(139,92,246,0.08)",
+                        color: "#b794f4", fontSize: "12px", fontWeight: 600, cursor: "pointer",
+                        display: "flex", alignItems: "center", gap: "4px"
+                      }}
+                      onClick={() => startEditRubric(selectedQuestion)}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                      </svg>
+                      수정
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {editingRubricInReview ? (
+                /* ---- RUBRIC EDIT MODE ---- */
+                <div>
+                  <div style={{ marginBottom: "12px" }}>
+                    <div style={{ ...styles.label, marginBottom: "4px" }}>모범답안</div>
+                    <textarea
+                      value={rubricEditBuffer.modelAnswer}
+                      onChange={e => setRubricEditBuffer(prev => ({ ...prev, modelAnswer: e.target.value }))}
+                      style={{
+                        ...styles.textarea,
+                        minHeight: "100px",
+                        border: "2px solid rgba(139,92,246,0.25)",
+                        background: "rgba(139,92,246,0.04)"
+                      }}
+                      placeholder="모범답안을 입력하세요..."
+                    />
+                  </div>
+                  <div style={{ marginBottom: "12px" }}>
+                    <div style={{ ...styles.label, marginBottom: "4px" }}>채점 기준</div>
+                    <textarea
+                      value={rubricEditBuffer.criteria}
+                      onChange={e => setRubricEditBuffer(prev => ({ ...prev, criteria: e.target.value }))}
+                      style={{
+                        ...styles.textarea,
+                        minHeight: "60px",
+                        border: "2px solid rgba(139,92,246,0.25)",
+                        background: "rgba(139,92,246,0.04)"
+                      }}
+                      placeholder="채점 기준을 입력하세요..."
+                    />
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "12px", marginBottom: "12px" }}>
+                    <div>
+                      <div style={{ ...styles.label, marginBottom: "4px" }}>핵심 키워드 (쉼표 구분)</div>
+                      <input
+                        value={rubricEditBuffer.keywords}
+                        onChange={e => setRubricEditBuffer(prev => ({ ...prev, keywords: e.target.value }))}
+                        style={{
+                          ...styles.input,
+                          border: "2px solid rgba(139,92,246,0.25)",
+                          background: "rgba(139,92,246,0.04)"
+                        }}
+                        placeholder="예: DNA, 복제, ligase"
+                      />
+                    </div>
+                    <div style={{ width: "80px" }}>
+                      <div style={{ ...styles.label, marginBottom: "4px" }}>배점</div>
+                      <input
+                        type="number"
+                        value={rubricEditBuffer.maxScore}
+                        onChange={e => setRubricEditBuffer(prev => ({ ...prev, maxScore: e.target.value }))}
+                        style={{
+                          ...styles.input,
+                          border: "2px solid rgba(139,92,246,0.25)",
+                          background: "rgba(139,92,246,0.04)",
+                          textAlign: "center"
+                        }}
+                      />
+                    </div>
+                  </div>
+                  {/* Live keyword preview */}
+                  <div style={{
+                    padding: "8px 12px", borderRadius: "8px", marginBottom: "8px",
+                    background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)"
+                  }}>
+                    <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "6px", fontWeight: 600 }}>키워드 미리보기</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                      {rubricEditBuffer.keywords.split(",").map(k => k.trim()).filter(Boolean).map((kw, i) => (
+                        <span key={i} style={{
+                          padding: "2px 8px", borderRadius: "6px", fontSize: "11px",
+                          background: "rgba(139,92,246,0.15)", color: "#b794f4",
+                          border: "1px solid rgba(139,92,246,0.2)"
+                        }}>{kw}</span>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{
+                    padding: "8px 12px", borderRadius: "8px",
+                    background: "rgba(139,92,246,0.06)", border: "1px solid rgba(139,92,246,0.12)",
+                    fontSize: "11px", color: "#b794f4", display: "flex", alignItems: "center", gap: "6px"
+                  }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+                      <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                    </svg>
+                    저장 시 전체 학생({students.length}명)의 Q{questionIdx + 1} 채점에 일괄 반영됩니다.
+                  </div>
+                </div>
+              ) : (
+                /* ---- RUBRIC VIEW MODE ---- */
+                <div>
+                  <div style={{
+                    padding: "16px", borderRadius: "10px",
+                    background: "rgba(139,92,246,0.05)", border: "1px solid rgba(139,92,246,0.15)",
+                    fontSize: "14px", lineHeight: 1.8, color: "#e2e8f0", marginBottom: "12px"
+                  }}>
+                    {rubric.modelAnswer}
+                  </div>
+                  <div style={styles.label}>📋 채점 기준 <span style={{ fontWeight: 400, textTransform: "none", letterSpacing: 0 }}>(배점: {rubric.maxScore}점)</span></div>
+                  <div style={{
+                    padding: "12px", borderRadius: "10px",
+                    background: "rgba(255,255,255,0.02)",
+                    fontSize: "13px", color: "#94a3b8", lineHeight: 1.6, marginBottom: "10px"
+                  }}>
+                    {rubric.criteria}
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
+                    {rubric.keywords.map((kw, i) => (
+                      <span key={i} style={{
+                        padding: "2px 8px", borderRadius: "6px", fontSize: "11px",
+                        background: "rgba(139,92,246,0.15)", color: "#b794f4",
+                        border: "1px solid rgba(139,92,246,0.2)"
+                      }}>{kw}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Similarity Analysis */}
+            <div style={styles.card}>
+              <div style={{ display: "flex", alignItems: "center", gap: "16px", marginBottom: "20px" }}>
+                <div style={styles.scoreCircle(sim.totalPercent)}>
+                  {sim.totalPercent}%
+                </div>
+                <div>
+                  <div style={{ fontSize: "18px", fontWeight: 700, marginBottom: "4px" }}>
+                    유사도 분석 결과
+                  </div>
+                  <div style={{ fontSize: "13px", color: "#64748b" }}>
+                    AI 추천 점수: <span style={{ color: "#63b3ed", fontWeight: 700 }}>{sim.suggestedScore}</span> / {rubric.maxScore}점
+                  </div>
+                </div>
+              </div>
+
+              {/* Score Breakdown Bars */}
+              <div style={{ marginBottom: "16px" }}>
+                {[
+                  { label: "키워드 매칭", value: sim.keywordScore, detail: `${sim.matchedKeywords}/${sim.totalKeywords} 키워드` },
+                  { label: "의미 유사도", value: sim.semanticScore, detail: "단어 중복 분석" },
+                ].map((metric, i) => (
+                  <div key={i} style={{ marginBottom: "12px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", marginBottom: "4px" }}>
+                      <span style={{ color: "#94a3b8", fontWeight: 600 }}>{metric.label}</span>
+                      <span style={{ color: getScoreColor(metric.value), fontWeight: 600 }}>{metric.value}% <span style={{ color: "#64748b", fontWeight: 400 }}>({metric.detail})</span></span>
+                    </div>
+                    <div style={styles.progressBar}>
+                      <div style={{
+                        ...styles.progressFill(metric.value),
+                        background: `linear-gradient(90deg, ${getScoreColor(metric.value)}80, ${getScoreColor(metric.value)})`
+                      }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Keyword Breakdown */}
+              <div style={styles.label}>키워드 매칭 상세</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "20px" }}>
+                {sim.breakdown.map((item, i) => (
+                  <span key={i} style={{
+                    display: "inline-flex", alignItems: "center", gap: "4px",
+                    padding: "4px 10px", borderRadius: "8px", fontSize: "12px", fontWeight: 600,
+                    background: item.found ? "rgba(16,185,129,0.1)" : "rgba(239,68,68,0.1)",
+                    color: item.found ? "#6ee7b7" : "#fca5a5",
+                    border: `1px solid ${item.found ? "rgba(16,185,129,0.2)" : "rgba(239,68,68,0.2)"}`
+                  }}>
+                    {item.found ? <CheckIcon /> : <XIcon />}
+                    {item.keyword}
+                  </span>
+                ))}
+              </div>
+
+              {/* Override Score */}
+              <div style={{
+                padding: "16px", borderRadius: "12px",
+                background: "rgba(59,130,246,0.06)", border: "1px solid rgba(59,130,246,0.15)"
+              }}>
+                <div style={styles.label}>✏️ 점수 수정 (교수자 최종 판단)</div>
+                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                  <input
+                    type="number"
+                    min="0"
+                    max={rubric.maxScore}
+                    step="0.5"
+                    value={currentOverride !== undefined ? currentOverride : sim.suggestedScore}
+                    onChange={e => handleOverrideScore(selectedStudent, selectedQuestion, e.target.value)}
+                    style={{ ...styles.input, width: "80px", textAlign: "center", fontSize: "18px", fontWeight: 700 }}
+                  />
+                  <span style={{ color: "#64748b", fontSize: "14px" }}>/ {rubric.maxScore}점</span>
+                  {currentOverride !== undefined && (
+                    <button
+                      style={{ ...styles.secondaryBtn, fontSize: "12px" }}
+                      onClick={() => {
+                        const newOverrides = { ...overrideScores };
+                        delete newOverrides[overrideKey];
+                        setOverrideScores(newOverrides);
+                      }}
+                    >
+                      AI 추천으로 복원
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Navigate Questions */}
+            <div style={{ display: "flex", gap: "8px" }}>
+              {rubrics.map((r, i) => (
+                <button key={r.id}
+                  style={{
+                    ...styles.secondaryBtn, flex: 1,
+                    background: r.id === selectedQuestion ? "rgba(99,179,237,0.15)" : "transparent",
+                    color: r.id === selectedQuestion ? "#63b3ed" : "#64748b",
+                    borderColor: r.id === selectedQuestion ? "rgba(99,179,237,0.3)" : "rgba(255,255,255,0.1)",
+                    fontWeight: r.id === selectedQuestion ? 700 : 400
+                  }}
+                  onClick={() => { setSelectedQuestion(r.id); setEditingOcr(false); setEditingRubricInReview(false); }}
+                >
+                  Q{i + 1}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div style={styles.app}>
+      <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Caveat:wght@400;500;600;700&family=Nanum+Pen+Script&display=swap" rel="stylesheet" />
+      {/* Header Nav */}
+      <div style={styles.header}>
+        <div style={styles.logo}>GradeAI</div>
+        <div style={styles.nav}>
+          <button style={styles.navBtn(currentView === "setup")} onClick={() => setCurrentView("setup")}>
+            📝 채점 설정
+          </button>
+          <button
+            style={styles.navBtn(currentView === "grading")}
+            onClick={() => pdfUploaded && setCurrentView("grading")}
+          >
+            📊 채점 대시보드
+          </button>
+          <button
+            style={styles.navBtn(currentView === "review")}
+            onClick={() => selectedStudent && setCurrentView("review")}
+          >
+            🔍 답안 검토
+          </button>
+        </div>
+        <div style={{ fontSize: "12px", color: "#64748b" }}>
+          {pdfUploaded && `${students.length}명 로드됨`}
+        </div>
+      </div>
+
+      {/* Content */}
+      {currentView === "setup" && <SetupView />}
+      {currentView === "grading" && <GradingView />}
+      {currentView === "review" && <ReviewView />}
+    </div>
+  );
+}
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(React.createElement(GradingSolution));
+  </script>
+</body>
+</html>
